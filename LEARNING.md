@@ -610,13 +610,16 @@ and for code that sets it on `self` (`self.x = v`, `setattr(self, "x", v)`,
 is kept apart from what the class body binds: that line may run before or
 after any other, so it must not hide a method the class inherits, nor change
 what a name means inside the class body, which runs before the class even
-exists. It compares names the way Python stores them: inside class `C`, `__x`
-is really `_C__x` ("name mangling"), as an attribute (`self.__x`) and as a
-plain name, while the string in `setattr(self, "__x", v)` stays as written.
-When a class gets attributes from code it cannot read, it assumes `x` may be
-there and says nothing. That covers a metaclass, a base class it cannot trace
-to a `class` statement in the module (one from another module, such as `dict`
-or `Exception`, but also an alias such as `Shape = Base`: only `Base`, and
+exists. A write that always fails on a class doesn't count as setting `x` on
+it: the `__dict__` of a class is a read-only view, so `vars(Class)["x"] = v`
+raises `TypeError`, and `object.__setattr__(Class, "x", v)` refuses a class.
+It compares names the way Python stores them: inside class `C`, `__x` is
+really `_C__x` ("name mangling"), as an attribute (`self.__x`) and as a plain
+name, while the string in `setattr(self, "__x", v)` stays as written. When a
+class gets attributes from code it cannot read, it assumes `x` may be there
+and says nothing. That covers a metaclass, a base class it cannot trace to a
+`class` statement in the module (one from another module, such as `dict` or
+`Exception`, but also an alias such as `Shape = Base`: only `Base`, and
 `Outer.Inner` with `Inner` written in `Outer`'s own body, are traced), and
 names known only at run time (`setattr(self, key, v)`,
 `self.__dict__.update(values)`, or a whole new `self.__dict__`).
@@ -648,8 +651,10 @@ in both directions in how it decides what a class defines, such as taking
 `self.__x` as `self._C__x`. The fix for `Class.x = v` brought a bug of its
 own, which the sixth review found: it wrote the store into the class's own
 names, so a store on a subclass hid the method it inherits, and a name in a
-class body could mean a store that runs later. Each one is now a test case.
-For that last fix we also mutated each new branch of the checker, 13 mutants
+class body could mean a store that runs later. A seventh found that it also
+counted writes that always fail on a class, such as `vars(Class)["x"] = v`
+inside a `try`, and so missed real recursion. Each one is now a test case. For
+the last two fixes we also mutated each new branch of the checker, 24 mutants
 in all, and for every one a test failed.
 
 Rules sometimes need breaking. A waiver must name the rule and give a reason,

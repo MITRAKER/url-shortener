@@ -49,11 +49,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   method it inherits, and the recursion through it went unreported; and a
   name in a class body could mean a store that runs only later. Such stores
   are now kept apart, and they count on nested classes, through `cls.x = v`
-  and through `setattr(Class, "x", v)` too. A private plain name inside a
-  class is now looked up mangled (`__walk` is `_Walker__walk`), as Python
-  does. A base `Outer.Inner` is unknown when code may set `Outer.Inner` or
-  when `Outer` may inherit it. And `update(*a, *b)` and
-  `setdefault(key, **options)` no longer count as calls that must fail.
+  and through `setattr(Class, "x", v)` too, but not a write that always fails
+  on a class, such as `vars(Class)["x"] = v` or
+  `object.__setattr__(Class, "x", v)`. A private plain name inside a class is
+  now looked up mangled (`__walk` is `_Walker__walk`), as Python does. A base
+  `Outer.Inner` is unknown when code may set `Outer.Inner` or when `Outer` may
+  inherit it. And `update(*a, *b)` and `setdefault(key, **options)` no longer
+  count as calls that must fail.
 - Documentation that said less than the whole truth. The tests drop every
   table in `TEST_DATABASE_URL`, not only the app's, so give them a database
   of their own (README). Nginx doesn't count a try whose kept-alive
