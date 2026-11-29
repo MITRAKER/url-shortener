@@ -357,7 +357,11 @@ attack** hides malicious code in one of them.
   vulnerabilities (CVEs). It runs on every PR *and daily*, because new
   vulnerabilities are published about code that didn't change.
 - **Dependabot** opens PRs to update dependencies; CI then tells us whether the
-  update is safe to merge.
+  update is safe to merge. CI can't tell us one thing, though: a new major
+  version of PostgreSQL can't read the data of the last one, so its image
+  refuses to start on an existing volume, while CI always starts from an empty
+  one. Moving to it takes a dump and a restore (README), so Dependabot skips
+  PostgreSQL's major versions, and we make that move on purpose.
 - **Actions pinned to commit SHAs**: `actions/checkout@3d3c42e…  # v7.0.1`
   instead of `@v7`. A tag can be moved to point to different code; a commit SHA
   cannot. In March 2025 attackers did exactly that to the popular
