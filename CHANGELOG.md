@@ -21,12 +21,19 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   broken ones. It now refuses a URL that redis-py would read wrongly: an
   unencoded `#`, `/` or `?` in the password can make it use the wrong
   password, host or port, so the check refuses any `#`, an `@` in the path
-  (except in a unix socket path without user info), and a query argument
-  without `=`. It accepts an `@` in a query value (`?password=p@ss`) and in a
-  socket path. It also refuses a query argument that a connection does not
-  take or whose value it refuses (`?dbb=1`, a TLS option on `redis://`),
-  which used to fail every request that touched Redis, and one that would
-  override what the app sets itself, such as `?socket_timeout=30` or
+  (except in a unix socket path without user info), and in the query a `+`,
+  which redis-py reads as a space, and an argument without `=`, an empty one
+  included, as an unencoded `&` leaves. It accepts an `@` in a query value
+  (`?password=p@ss`) and in a socket path. It also refuses what used to fail
+  every request that touched Redis: a query argument that a connection does
+  not take or whose value it refuses (`?dbb=1`, a TLS option on `redis://`),
+  one that it takes, but not as the text a URL gives (`?socket_type=1`,
+  `?credential_provider=vault`: a URL may now give only the arguments in
+  `URL_ARGUMENTS`), and two TLS settings that redis-py checks only as it
+  connects (`?ssl_min_version=12`, an `ssl_keyfile` without `ssl_certfile`).
+  Each failed as a connection opened, with an error that is not a Redis
+  error. And it refuses an argument that would override
+  what the app sets itself, such as `?socket_timeout=30` or
   `?retry_on_timeout=true`: redis-py lets the URL win, which would undo the
   limits that keep a slow Redis from slowing down the app.
 - The click worker's watchdog could end a worker that was making progress.
@@ -42,11 +49,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   method it inherits, and the recursion through it went unreported; and a
   name in a class body could mean a store that runs only later. Such stores
   are now kept apart, and they count on nested classes, through `cls.x = v`
-  and through `setattr(Class, "x", v)` too. A private plain name inside a
-  class is now looked up mangled (`__walk` is `_Walker__walk`), as Python
-  does. A base `Outer.Inner` is unknown when code may set `Outer.Inner` or
-  when `Outer` may inherit it. And `update(*a, *b)` and
-  `setdefault(key, **options)` no longer count as calls that must fail.
+  and through `setattr(Class, "x", v)` too, but not a write that always fails
+  on a class, such as `vars(Class)["x"] = v` or
+  `object.__setattr__(Class, "x", v)`. A private plain name inside a class is
+  now looked up mangled (`__walk` is `_Walker__walk`), as Python does. A base
+  `Outer.Inner` is unknown when code may set `Outer.Inner` or when `Outer` may
+  inherit it. And `update(*a, *b)` and `setdefault(key, **options)` no longer
+  count as calls that must fail.
 - Documentation that said less than the whole truth. The tests drop every
   table in `TEST_DATABASE_URL`, not only the app's, so give them a database
   of their own (README). Nginx doesn't count a try whose kept-alive

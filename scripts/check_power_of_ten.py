@@ -325,7 +325,7 @@ def _namespace_owner(node: ast.expr) -> ast.expr | None:
     return None
 
 
-def _attribute_writes(node: ast.AST) -> list[tuple[ast.expr, str]]:
+def _attribute_writes(node: ast.AST) -> list[tuple[ast.expr, str, bool]]:
     """The object and the name of each attribute set without `obj.name = v`:
     `setattr(obj, name, v)`, `object.__setattr__(obj, name, v)`,
     `obj.__setattr__(name, v)` (`obj` may be `super()`), and through
@@ -333,31 +333,45 @@ def _attribute_writes(node: ast.AST) -> list[tuple[ast.expr, str]]:
     `.update(...)`. A name known only at run time is ANY_NAME; a call that
     fails (a keyword argument where none is taken, or two mappings for
     `update`) or a key that is not a string sets no attribute. `**options`
-    and `*mappings` may be empty, or one mapping in all: they don't fail."""
-    writes: list[tuple[ast.expr | None, str | None]] = []
+    and `*mappings` may be empty, or one mapping in all: they don't fail.
+    The flag says whether the write may also work when `obj` is a class:
+    only `setattr` and `X.__setattr__(obj, name, v)` with `X` not `object`.
+    `vars(Class)` and `Class.__dict__` are read-only views, `object.__setattr__`
+    refuses a class, and `Class.__setattr__(name, v)` is the method that
+    instances use, unbound, so it takes `name` for its `self`."""
+    writes: list[tuple[ast.expr | None, str | None, bool]] = []
     match node:
-        case (
-            ast.Call(func=ast.Name(id="setattr"), args=[obj, key, _], keywords=[])
-            | ast.Call(func=ast.Attribute(attr="__setattr__"), args=[obj, key, _], keywords=[])
-            | ast.Call(
-                func=ast.Attribute(value=obj, attr="__setattr__"), args=[key, _], keywords=[]
-            )
+        case ast.Call(func=ast.Name(id="setattr"), args=[obj, key, _], keywords=[]):
+            writes = [(obj, _name_of(key), True)]
+        case ast.Call(
+            func=ast.Attribute(value=method_owner, attr="__setattr__"),
+            args=[obj, key, _],
+            keywords=[],
         ):
-            writes = [(obj, _name_of(key))]
+            refuses_classes = isinstance(method_owner, ast.Name) and method_owner.id == "object"
+            writes = [(obj, _name_of(key), not refuses_classes)]
+        case ast.Call(
+            func=ast.Attribute(value=obj, attr="__setattr__"), args=[key, _], keywords=[]
+        ):
+            writes = [(obj, _name_of(key), False)]
         case ast.Subscript(value=namespace, slice=key, ctx=ast.Store()):
-            writes = [(_namespace_owner(namespace), _name_of(key))]
+            writes = [(_namespace_owner(namespace), _name_of(key), False)]
         case ast.Call(
             func=ast.Attribute(value=namespace, attr="setdefault"),
             args=[key] | [key, _],
             keywords=keywords,
         ) if all(keyword.arg is None for keyword in keywords):
-            writes = [(_namespace_owner(namespace), _name_of(key))]
+            writes = [(_namespace_owner(namespace), _name_of(key), False)]
         case ast.Call(
             func=ast.Attribute(value=namespace, attr="update"), args=args, keywords=keywords
         ) if len(args) <= 1 or any(isinstance(arg, ast.Starred) for arg in args):
             owner = _namespace_owner(namespace)
-            writes = [(owner, name) for name in _update_names(args, keywords)]
-    return [(obj, name) for obj, name in writes if obj is not None and name is not None]
+            writes = [(owner, name, False) for name in _update_names(args, keywords)]
+    return [
+        (obj, name, on_class)
+        for obj, name, on_class in writes
+        if obj is not None and name is not None
+    ]
 
 
 class _Scopes:
@@ -376,6 +390,8 @@ class _Scopes:
         self.references: list[Reference] = []
         # Attributes set by name, as `setattr(obj, "name", v)`: object, name, where.
         self.writes: list[tuple[ast.expr, str, Chain]] = []
+        # The ones among them that may work on a class, as `setattr(Class, "x", v)`.
+        self.class_writes: list[tuple[ast.expr, str, Chain]] = []
         # `obj.name = v` anywhere, in a function or not: `Class.x = v` adds to a class.
         self.attribute_stores: list[tuple[ast.Attribute, Chain]] = []
         nodes = list(ast.walk(tree))
@@ -434,16 +450,17 @@ class _Scopes:
     def _class_stores(self) -> dict[ast.ClassDef, set[str]]:
         """The attributes that code anywhere in the module sets on a class from
         outside its body: `Class.x = v`, `Outer.Inner.x = v`, `cls.x = v` in a
-        classmethod, `setattr(Class, "x", v)`. They are kept apart from what
-        class bodies bind: such a store may run before or after any given line,
-        so it hides no method that a base defines, and a name used in a class
-        body never means it (the body runs before the class exists)."""
+        classmethod, `setattr(Class, "x", v)`, but not the writes that always
+        fail on a class, such as `vars(Class)["x"] = v`. They are kept apart
+        from what class bodies bind: such a store may run before or after any
+        given line, so it hides no method that a base defines, and a name used
+        in a class body never means it (the body runs before the class exists)."""
         stores = [
             (node.value, _mangled(node.attr, _enclosing_class(chain)), chain)
             for node, chain in self.attribute_stores
         ]
         found: defaultdict[ast.ClassDef, set[str]] = defaultdict(set)
-        for obj, name, chain in [*stores, *self.writes]:
+        for obj, name, chain in [*stores, *self.class_writes]:
             for target in self._base_targets(obj, chain):
                 cls = target.cls if isinstance(target, Instance) and target.is_class else target
                 if isinstance(cls, ast.ClassDef):
@@ -488,7 +505,9 @@ class _Scopes:
         elif isinstance(node, ast.Name | ast.Attribute):
             self._record_use(node, chain)
         elif node not in self.annotated:  # `self.__dict__["x"]: int` sets nothing
-            self.writes += [(obj, name, chain) for obj, name in _attribute_writes(node)]
+            writes = _attribute_writes(node)
+            self.writes += [(obj, name, chain) for obj, name, _ in writes]
+            self.class_writes += [(obj, name, chain) for obj, name, on_class in writes if on_class]
         for name in _bound_names(node):
             self._bind(chain, name, None)
 

@@ -610,13 +610,16 @@ and for code that sets it on `self` (`self.x = v`, `setattr(self, "x", v)`,
 is kept apart from what the class body binds: that line may run before or
 after any other, so it must not hide a method the class inherits, nor change
 what a name means inside the class body, which runs before the class even
-exists. It compares names the way Python stores them: inside class `C`, `__x`
-is really `_C__x` ("name mangling"), as an attribute (`self.__x`) and as a
-plain name, while the string in `setattr(self, "__x", v)` stays as written.
-When a class gets attributes from code it cannot read, it assumes `x` may be
-there and says nothing. That covers a metaclass, a base class it cannot trace
-to a `class` statement in the module (one from another module, such as `dict`
-or `Exception`, but also an alias such as `Shape = Base`: only `Base`, and
+exists. A write that always fails on a class doesn't count as setting `x` on
+it: the `__dict__` of a class is a read-only view, so `vars(Class)["x"] = v`
+raises `TypeError`, and `object.__setattr__(Class, "x", v)` refuses a class.
+It compares names the way Python stores them: inside class `C`, `__x` is
+really `_C__x` ("name mangling"), as an attribute (`self.__x`) and as a plain
+name, while the string in `setattr(self, "__x", v)` stays as written. When a
+class gets attributes from code it cannot read, it assumes `x` may be there
+and says nothing. That covers a metaclass, a base class it cannot trace to a
+`class` statement in the module (one from another module, such as `dict` or
+`Exception`, but also an alias such as `Shape = Base`: only `Base`, and
 `Outer.Inner` with `Inner` written in `Outer`'s own body, are traced), and
 names known only at run time (`setattr(self, key, v)`,
 `self.__dict__.update(values)`, or a whole new `self.__dict__`).
@@ -648,8 +651,10 @@ in both directions in how it decides what a class defines, such as taking
 `self.__x` as `self._C__x`. The fix for `Class.x = v` brought a bug of its
 own, which the sixth review found: it wrote the store into the class's own
 names, so a store on a subclass hid the method it inherits, and a name in a
-class body could mean a store that runs later. Each one is now a test case.
-For that last fix we also mutated each new branch of the checker, 13 mutants
+class body could mean a store that runs later. A seventh found that it also
+counted writes that always fail on a class, such as `vars(Class)["x"] = v`
+inside a `try`, and so missed real recursion. Each one is now a test case. For
+the last two fixes we also mutated each new branch of the checker, 24 mutants
 in all, and for every one a test failed.
 
 Rules sometimes need breaking. A waiver must name the rule and give a reason,
@@ -738,7 +743,7 @@ GET /abc1234
 | `app/main.py` | Rate limits on the routes, the `X-Cache` header, the code-shape check |
 | `app/config.py` | `REDIS_URL`, checked when the app starts |
 | `docker-compose.yml` | A `redis` container with a 64 MB memory budget |
-| `tests/test_cache.py`, `test_ratelimit.py`, `test_redis_client.py`, `test_breaker.py`, `test_config.py` | 116 new tests |
+| `tests/test_cache.py`, `test_ratelimit.py`, `test_redis_client.py`, `test_breaker.py`, `test_config.py` | 137 new tests |
 | `tests/fakes.py` | `SilentServer`: a fake Redis that accepts connections and never answers |
 
 ### Part 1: Caching
@@ -977,13 +982,22 @@ it makes later, without checking that a connection takes them. So a typo like
 `rediss://`, still passed, and then every request that touched Redis failed
 with a `TypeError`. The gateway does not catch it, because it is not a Redis
 error. Now the check also makes one connection object, which opens no socket,
-and refuses the URL if that fails. It also found that the URL can undo this
-lesson: redis-py lets the query arguments of a URL win over the arguments
-that `make_redis` passes, so `?socket_timeout=30` would let a hung Redis hold
-each request for 30 seconds, and `?retry_on_timeout=true` would retry the
-rate limiter's script after a timeout. The check refuses the arguments that
-the app sets itself (`APP_REDIS_OPTIONS`), and a test makes sure that the list
-keeps up with `make_redis`.
+and refuses the URL if that fails. Two TLS settings get past even that:
+redis-py checks them only as it connects, and fails with errors that are not
+Redis errors either. They are an `ssl_min_version` that is no TLS version
+(`12`, where TLS 1.2 is `771`) and an `ssl_keyfile` without its
+`ssl_certfile`, so the check tries those two itself. And redis-py hands the
+connection any argument that it does not convert itself as text, so one that
+should be an object or a number, such as `credential_provider` or
+`socket_type`, fails the same way. So a URL may give only the arguments it
+needs (`URL_ARGUMENTS`): what to connect as and to, and TLS. The review also
+found that the URL can undo this lesson: redis-py lets the query arguments of
+a URL win over the arguments that `make_redis` passes, so `?socket_timeout=30`
+would let a hung Redis hold each request for 30 seconds, and
+`?retry_on_timeout=true` would retry the rate limiter's script after a
+timeout. The check refuses the arguments that the app sets itself
+(`APP_REDIS_OPTIONS`). One test makes sure that the list keeps up with
+`make_redis`, and another that the check refuses each name on it.
 The rule: check configuration when the process starts (**fail fast**), so a
 bad deploy never looks healthy.
 
@@ -1003,7 +1017,12 @@ URL, the `@` that ends the password lands after the host part. So the check
 also refuses any `#` (redis-py ignores what follows it, even in the query),
 an `@` in the path (only a socket path may hold one, and only without user
 info before it), and a query argument without `=`. An `@` in a query value is
-fine: `?password=p@ss` is a valid way to give the password.
+fine: `?password=p@ss` is a valid way to give the password. A `+` there is
+not: redis-py reads it as a space, though its documentation says that query
+values are only percent-decoded, so a generated password with a `+` (base64
+has them) would be wrong. Write `%2B`. The check refuses a `+` in the query,
+and an empty argument, which an unencoded `&` at the end of a password
+leaves: redis-py would drop it, and the `&` with it.
 Now `_check_redis_url` catches redis-py's errors and raises its own, with a
 fixed message, `from None`: unlike lesson 2's `from exc`, this deliberately
 keeps the original error, which quotes the URL, out of the traceback. The

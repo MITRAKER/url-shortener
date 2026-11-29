@@ -246,6 +246,43 @@ def test_clean_code_passes() -> None:
             def __getattr__(self, name):
                 return self.target
         """,
+        # ... nor a write that always fails on a class: its `__dict__` is a
+        # read-only view, `object.__setattr__` refuses a class, and
+        # `Proxy.__setattr__` is the method of its instances, unbound
+        """
+        class Proxy:
+            def __getattr__(self, name):
+                return self.target
+
+            @classmethod
+            def configure(cls, target):
+                try:
+                    vars(cls).update(target=target)
+                except AttributeError:
+                    pass
+                try:
+                    cls.__dict__.setdefault("target", target)
+                except AttributeError:
+                    pass
+
+        def configure(target):
+            try:
+                vars(Proxy)["target"] = target
+            except TypeError:
+                pass
+            try:
+                Proxy.__dict__["target"] = target
+            except TypeError:
+                pass
+            try:
+                object.__setattr__(Proxy, "target", target)
+            except TypeError:
+                pass
+            try:
+                Proxy.__setattr__("target", target)
+            except TypeError:
+                pass
+        """,
         # ... nor a private name spelled out: inside a class, Python stores
         # `self.__target` as `self._Proxy__target`, and a string never changes
         """
@@ -809,7 +846,8 @@ def test_recursion_is_rejected(source: str) -> None:
                 cls.last = name
         """,
         # an attribute set on a class from outside its body: in another class's
-        # body, on a nested class, by a classmethod, or with setattr
+        # body, on a nested class, by a classmethod, with setattr, or with
+        # type.__setattr__
         """
         class Proxy:
             def __getattr__(self, name):
@@ -841,6 +879,13 @@ def test_recursion_is_rejected(source: str) -> None:
                 return self.target
 
         setattr(Patched, "target", None)
+        """,
+        """
+        class Proxy:
+            def __getattr__(self, name):
+                return self.target
+
+        type.__setattr__(Proxy, "target", None)
         """,
         # `update(*a, *b)` may pass one mapping in all, and `**options` may be
         # empty: neither call has to fail
