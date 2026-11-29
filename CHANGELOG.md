@@ -66,14 +66,19 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   inherit it. And `update(*a, *b)` and `setdefault(key, **options)` no longer
   count as calls that must fail.
 - Documentation that said less than the whole truth. The tests drop every
-  table in `TEST_DATABASE_URL`, not only the app's, so give them a database
-  of their own (README). Nginx doesn't count a try whose kept-alive
-  connection breaks, so a redirect can reach the instances up to once per
-  instance in each of its two passes, not only 3 times (lesson 4,
-  `nginx/default.conf`). Without `proxy_set_header Host`, the app's own
-  redirects would break (lesson 4). A 413 for a chunked body keeps its
-  route's label (lesson 6, `app/metrics.py`), and the dashboard's clicks
-  panel names every reason a click goes straight to PostgreSQL.
+  table on the search path of `TEST_DATABASE_URL` (normally its `public`
+  schema), not only the app's, so give them a database of their own
+  (README). Nginx doesn't count a try whose kept-alive connection breaks, so
+  while two or more instances are listed, a redirect can reach them up to
+  once per instance in each of its two passes, not only 3 times, and with
+  one listed, more often (lesson 4, `nginx/default.conf`). A request that
+  times out with a try left, but finds no instance to pick, gets a 502 and
+  its second chance, not a 504. Without `proxy_set_header Host`, the app's
+  own redirects would break (lesson 4). A 413 for a chunked body keeps its
+  route's label (lesson 6, `app/metrics.py`). The dashboard's clicks panel
+  says that any Redis error sends a click straight to PostgreSQL, as does
+  running without Redis. And when the reply from Redis is lost, a click can
+  be counted up to three times, not only twice (README, lesson 5).
 
 ## [0.5.0] - 2026-11-19
 
@@ -149,10 +154,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   worker, can't count a click twice or lose one. Counted clicks are then
   removed from the stream. Around the stream, a click can still be counted
   more than once: when Nginx retries a redirect (lesson 4 in LEARNING.md
-  gives the bound), or twice when the click reached Redis but the reply
-  didn't (a timeout, or a broken connection, which the client retries
-  once). A crash of the whole machine can lose up to about a second of
-  clicks.
+  gives the bound), or up to three times when the click reached Redis but
+  the reply didn't (a timeout, or a broken connection, which the client
+  retries once; if the retry's reply is lost too, the click is also counted
+  in PostgreSQL). A crash of the whole machine can lose up to about a second
+  of clicks.
 - When Redis can't take a click (not configured, down, or full), it is
   counted in PostgreSQL at once, as before. So is a click that finds a
   million clicks already waiting: the stream stops there (about 21 MB), so
@@ -196,10 +202,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   answered: one closed the connection mid-answer, or the list of instances
   changed while it waited) is tried once more, so it usually reaches the
   instances at most 3 times. Nginx doesn't count a try whose kept-alive
-  connection breaks, so the hard limit is each instance once in each of
-  the two passes: 6 times with 3 instances. A click is counted once more
-  for each instance that dies mid-answer. A request whose last try times
-  out gets a 504 and no second chance.
+  connection breaks, so while two or more instances are listed, the hard
+  limit is each instance once in each of the two passes: 6 times with 3
+  instances. With one listed, Nginx tries it again for each kept-alive
+  connection that breaks. A click is counted once more for each instance
+  that dies mid-answer. A request that times out with no try or time left
+  gets a 504 and no second chance; one that times out with a try left, but
+  finds no instance to pick, gets the 502 above.
   Nginx keeps connections to the instances open, and refuses request bodies
   over 16 KB.
 - Snowflake IDs, made by each instance without asking anyone: 31 bits of
