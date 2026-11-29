@@ -20,6 +20,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   can't read the data files of 16, and the image refuses to start on them:
   the README shows how to dump your links before you update and load them
   after.
+- Dependabot no longer proposes a new major version of PostgreSQL. Moving
+  to one takes the same dump and restore, so we do it on purpose; updates
+  within PostgreSQL 18 still come.
 
 ### Fixed
 

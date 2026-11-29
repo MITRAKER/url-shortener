@@ -35,3 +35,9 @@ updates:
       interval: weekly
     commit-message:
       prefix: "chore(docker)"
+    ignore:
+      # A new major version of PostgreSQL can't read the data of the last one,
+      # so moving to it takes a dump and a restore (README). We do that on
+      # purpose, not as a routine merge. Updates within the version still come.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
