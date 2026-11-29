@@ -1407,11 +1407,14 @@ Why "usually"? Nginx doesn't count a try whose kept-alive connection breaks
 (see the race below): the instance may simply have closed it as idle, which
 says nothing about its health. But an instance that takes the request on
 such a connection and dies before answering breaks it the same way, so its
-try isn't counted either. What always holds is the round robin's own rule: in
-one pass, it picks each instance at most once. The location and `@once_more`
-are two passes, each a new request to the upstream with its own 10 seconds,
-so the hard limit is 6 tries with our 3 instances, and a click can be
-counted at most that often.
+try isn't counted either. While DNS lists two or more instances, the round
+robin's own rule holds: in one pass, it picks each instance at most once. The
+location and `@once_more` are two passes, each a new request to the upstream
+with its own 10 seconds, so the hard limit is 6 tries with our 3 instances,
+and a click can be counted at most that often. With only one instance listed
+(two of ours stopped, say), Nginx skips that rule: it picks the one instance
+again for each kept-alive connection that breaks, until a try on a new
+connection fails or the pass's 10 seconds are up.
 
 A later review found that our first version of `@once_more` had no
 `proxy_next_upstream_tries` of its own. It inherited the `server` block's 2,
@@ -2164,17 +2167,18 @@ PostgreSQL to be safe, so if it did land, the worker counts it a second time.
 A connection can also break after Redis ran the `XADD`, before the reply
 arrived. The client then retries once, as it does on any broken connection
 ([lesson 3](#retries-and-a-lesson-about-measuring)), and the click lands
-twice. That's a choice, not an accident: when you can't know, decide which
-way to be wrong. For click counts, a rare double count beats a lost click.
-(The **two generals problem** says no protocol removes this doubt over an
-unreliable network; idempotency keys only move it somewhere you can deal
-with it.)
+twice. If the retry's reply is lost too, the app counts the click in
+PostgreSQL as well: three times. That's a choice, not an accident: when you
+can't know, decide which way to be wrong. For click counts, a rare extra count
+beats a lost click. (The **two generals problem** says no protocol removes
+this doubt over an unreliable network; idempotency keys only move it somewhere
+you can deal with it.)
 
 So "exactly once" is a promise about the worker: it counts each click in
 the stream once, whatever fails. Around it, a click can still be counted
 more than once: when Nginx retries a redirect (lesson 4 gives the bound), or
-twice after an ambiguous failure. And a crash of the whole machine can lose
-up to about a second of clicks (see "Redis restarts" above).
+up to three times after ambiguous failures. And a crash of the whole machine
+can lose up to about a second of clicks (see "Redis restarts" above).
 
 #### The worker: crash-only, and alive is not the same as working
 
