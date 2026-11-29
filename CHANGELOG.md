@@ -14,6 +14,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   Python 3.15, PyYAML 6.0.3, which has no wheel for it, was built from
   source, with build tools that pip fetched without checking any hash.
   PyYAML is now 6.0.4, which has wheels for 3.15 on x86-64 and ARM.
+- PostgreSQL 18 (it was 16), in Docker Compose and in CI. Its image keeps
+  the data in a directory per major version, so the volume now goes on
+  `/var/lib/postgresql`, not on `/var/lib/postgresql/data`. PostgreSQL 18
+  can't read the data files of 16, and the image refuses to start on them:
+  the README shows how to dump your links before you update and load them
+  after.
 
 ### Fixed
 

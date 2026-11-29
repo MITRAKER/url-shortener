@@ -78,6 +78,23 @@ make loadtest            # 200 redirects a second for a minute, with k6: watch t
 
 Prometheus and Grafana listen on this machine only (127.0.0.1).
 
+Coming from v0.5.0 or older? Those ran PostgreSQL 16, and PostgreSQL 18
+can't read its data files: the `db` container stops at once, and
+`docker compose logs db` names the old data in `/var/lib/postgresql`. To keep
+your links, dump them before you update, while the old version still runs,
+and load them into the new one:
+
+```bash
+docker compose stop nginx app worker     # nothing writes while you dump
+docker compose exec -T db pg_dump -U app shortener > shortener.sql
+docker compose down
+docker volume rm url-shortener_pgdata    # named after your folder: docker volume ls
+git pull                                 # the version with PostgreSQL 18
+docker compose up --detach --wait db
+docker compose exec -T db psql -U app -d shortener -v ON_ERROR_STOP=1 < shortener.sql
+docker compose up --build
+```
+
 Without Docker (uses a local SQLite file, and no Redis unless you set `REDIS_URL`):
 
 ```bash
