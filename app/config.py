@@ -4,6 +4,7 @@ Example: DATABASE_URL=postgresql+psycopg://user:pass@db:5432/shortener
 """
 
 import ipaddress
+import ssl
 from typing import Final
 from urllib.parse import parse_qs, urlsplit
 
@@ -34,6 +35,35 @@ APP_REDIS_OPTIONS: Final = frozenset(
         "decode_responses",
         "encoding",
         "encoding_errors",
+    }
+)
+# The other query arguments that a URL may give: what to connect as and to,
+# and TLS. redis-py hands any argument that it does not convert itself to the
+# connection as text, and an argument that is no text at all, such as
+# credential_provider or socket_type, then fails as it connects, with an error
+# that is not a RedisError: every request that touched Redis would answer 500.
+URL_ARGUMENTS: Final = frozenset(
+    {
+        "db",
+        "username",
+        "password",
+        "client_name",
+        "lib_name",
+        "lib_version",
+        "health_check_interval",
+        "socket_keepalive",
+        "ssl_cert_reqs",
+        "ssl_check_hostname",
+        "ssl_ca_certs",
+        "ssl_ca_path",
+        "ssl_ca_data",
+        "ssl_certfile",
+        "ssl_keyfile",
+        "ssl_password",
+        "ssl_min_version",
+        "ssl_ciphers",
+        "ssl_include_verify_flags",
+        "ssl_exclude_verify_flags",
     }
 )
 
@@ -90,7 +120,9 @@ class Settings(BaseSettings):
             # for an argument it does not take, such as a typo (?dbb=1) or a
             # TLS option on redis:// instead of rediss://, and RedisError for
             # some values it refuses (?protocol=4).
-            pool.connection_class(**pool.connection_kwargs)
+            connection = pool.connection_class(**pool.connection_kwargs)
+            if isinstance(connection, redis.SSLConnection):
+                _check_tls(connection)
         except (ValueError, TypeError, redis.RedisError):
             # redis-py's message can quote part of the URL, and so part of
             # the password: in redis://:abc#def@host, the parser stops at
@@ -99,10 +131,13 @@ class Settings(BaseSettings):
             raise problem from None
         if _misread(url):
             raise problem
-        overridden = sorted(APP_REDIS_OPTIONS.intersection(parse_qs(urlsplit(url).query)))
+        names = set(parse_qs(urlsplit(url).query))  # as redis-py reads them
+        overridden = sorted(APP_REDIS_OPTIONS.intersection(names))
         if overridden:
             # Only names from our own list: the message shows nothing of the URL.
             raise ValueError(f"the URL may not set what the app sets: {', '.join(overridden)}")
+        if not names <= URL_ARGUMENTS:
+            raise problem  # a name may be part of the password: '&' unencoded
         return url
 
     @field_validator("trusted_proxies")
@@ -122,6 +157,16 @@ class Settings(BaseSettings):
         return _split(self.trusted_proxies)
 
 
+def _check_tls(connection: redis.SSLConnection) -> None:
+    """Raise for the two TLS settings that redis-py checks only as it
+    connects, with an error that is not a RedisError: the gateway would not
+    catch it, and every request that touched Redis would answer 500."""
+    if connection.ssl_min_version is not None:
+        ssl.TLSVersion(connection.ssl_min_version)  # ValueError: no such version
+    if connection.keyfile and not connection.certfile:
+        raise TypeError("a key file needs its certificate file")
+
+
 def _misread(url: str) -> bool:
     """Whether redis-py would parse the URL, but wrongly. That happens when an
     unencoded '#', '/' or '?' in the password follows a port number, or an '@':
@@ -129,14 +174,19 @@ def _misread(url: str) -> bool:
     take the rest for the host. The '@' that ends the password lands after the
     host part. So we refuse any '#' (redis-py ignores what follows it, even in
     the query), an '@' in the path, which holds only a db number or a socket
-    path, and a query argument without '=', which redis-py drops."""
+    path, and in the query: a field without '=', an empty one included (an
+    unencoded '&' in a value leaves one), which redis-py drops, and a '+',
+    which it reads as a space, though its documentation says that query
+    values are only percent-decoded (a plus is %2B)."""
     parts = urlsplit(url)
     # A socket path may hold an '@', unless user info comes before it.
     socket_path = parts.scheme == "unix" and not parts.netloc
+    fields = parts.query.split("&") if parts.query else []
     return (
         "#" in url
         or ("@" in parts.path and not socket_path)
-        or any("=" not in field for field in parts.query.split("&") if field)
+        or "+" in parts.query
+        or any("=" not in field for field in fields)
     )
 
 

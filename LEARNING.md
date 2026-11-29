@@ -738,7 +738,7 @@ GET /abc1234
 | `app/main.py` | Rate limits on the routes, the `X-Cache` header, the code-shape check |
 | `app/config.py` | `REDIS_URL`, checked when the app starts |
 | `docker-compose.yml` | A `redis` container with a 64 MB memory budget |
-| `tests/test_cache.py`, `test_ratelimit.py`, `test_redis_client.py`, `test_breaker.py`, `test_config.py` | 116 new tests |
+| `tests/test_cache.py`, `test_ratelimit.py`, `test_redis_client.py`, `test_breaker.py`, `test_config.py` | 137 new tests |
 | `tests/fakes.py` | `SilentServer`: a fake Redis that accepts connections and never answers |
 
 ### Part 1: Caching
@@ -977,13 +977,22 @@ it makes later, without checking that a connection takes them. So a typo like
 `rediss://`, still passed, and then every request that touched Redis failed
 with a `TypeError`. The gateway does not catch it, because it is not a Redis
 error. Now the check also makes one connection object, which opens no socket,
-and refuses the URL if that fails. It also found that the URL can undo this
-lesson: redis-py lets the query arguments of a URL win over the arguments
-that `make_redis` passes, so `?socket_timeout=30` would let a hung Redis hold
-each request for 30 seconds, and `?retry_on_timeout=true` would retry the
-rate limiter's script after a timeout. The check refuses the arguments that
-the app sets itself (`APP_REDIS_OPTIONS`), and a test makes sure that the list
-keeps up with `make_redis`.
+and refuses the URL if that fails. Two TLS settings get past even that:
+redis-py checks them only as it connects, and fails with errors that are not
+Redis errors either. They are an `ssl_min_version` that is no TLS version
+(`12`, where TLS 1.2 is `771`) and an `ssl_keyfile` without its
+`ssl_certfile`, so the check tries those two itself. And redis-py hands the
+connection any argument that it does not convert itself as text, so one that
+should be an object or a number, such as `credential_provider` or
+`socket_type`, fails the same way. So a URL may give only the arguments it
+needs (`URL_ARGUMENTS`): what to connect as and to, and TLS. The review also
+found that the URL can undo this lesson: redis-py lets the query arguments of
+a URL win over the arguments that `make_redis` passes, so `?socket_timeout=30`
+would let a hung Redis hold each request for 30 seconds, and
+`?retry_on_timeout=true` would retry the rate limiter's script after a
+timeout. The check refuses the arguments that the app sets itself
+(`APP_REDIS_OPTIONS`). One test makes sure that the list keeps up with
+`make_redis`, and another that the check refuses each name on it.
 The rule: check configuration when the process starts (**fail fast**), so a
 bad deploy never looks healthy.
 
@@ -1003,7 +1012,12 @@ URL, the `@` that ends the password lands after the host part. So the check
 also refuses any `#` (redis-py ignores what follows it, even in the query),
 an `@` in the path (only a socket path may hold one, and only without user
 info before it), and a query argument without `=`. An `@` in a query value is
-fine: `?password=p@ss` is a valid way to give the password.
+fine: `?password=p@ss` is a valid way to give the password. A `+` there is
+not: redis-py reads it as a space, though its documentation says that query
+values are only percent-decoded, so a generated password with a `+` (base64
+has them) would be wrong. Write `%2B`. The check refuses a `+` in the query,
+and an empty argument, which an unencoded `&` at the end of a password
+leaves: redis-py would drop it, and the `&` with it.
 Now `_check_redis_url` catches redis-py's errors and raises its own, with a
 fixed message, `from None`: unlike lesson 2's `from exc`, this deliberately
 keeps the original error, which quotes the URL, out of the traceback. The
