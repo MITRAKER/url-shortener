@@ -1,6 +1,6 @@
 # Pinned by digest: the tag python:3.15-slim moves whenever Docker publishes a
 # rebuild, but a digest always names the very same image. Dependabot updates it.
-FROM python:3.15-slim@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 
 # Python doesn't try to write .pyc files at run time (the app user can't write
 # the code directory anyway), and log lines appear immediately.
