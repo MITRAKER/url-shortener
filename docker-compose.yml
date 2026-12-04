@@ -87,7 +87,8 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://app:app@db:5432/shortener
       REDIS_URL: redis://redis:6379/0
-      BASE_URL: http://localhost:8000
+      BASE_URL: ${BASE_URL:-http://localhost:8000}
+      CODE_SECRET:
       # Believe X-Forwarded-For only from Nginx (its fixed address is below).
       TRUSTED_PROXIES: 10.89.0.10
     # No "ports:" on purpose: the instances can only be reached through Nginx.

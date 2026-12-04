@@ -2009,7 +2009,8 @@ Now walk through the crashes:
   entries again. Nothing counted, nothing lost.
 - **After the commit, before `XTRIM`**: the entries are still in the stream,
   but behind the checkpoint, so they are never read again. The next batch
-  trims them along with its own.
+  trims them along with its own. If no new clicks arrive, an idle read
+  retries the cleanup using the committed checkpoint.
 - **During the commit, reply lost** (did it commit?): the worker doesn't need
   to know. It reads the checkpoint from the database, which knows.
 
