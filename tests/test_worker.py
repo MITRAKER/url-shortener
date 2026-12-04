@@ -303,11 +303,13 @@ def test_the_chunks_of_a_batch_are_one_transaction(
     assert clicks() == {FIRST: 1, SECOND: 1, THIRD: 1}
 
 
+@pytest.mark.parametrize("restart", [False, True], ids=["retry", "restart"])
 def test_a_crash_after_the_commit_counts_nothing_twice(
     redis_client: redis.Redis,
     click_worker: ClickWorker,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    restart: bool,
 ) -> None:
     """Counted, but not yet removed from the stream (Redis failed, or the
     worker died, just after the commit). The checkpoint says they're done."""
@@ -323,9 +325,14 @@ def test_a_crash_after_the_commit_counts_nothing_twice(
     assert click_worker.process_batch() == 0  # ...but behind the checkpoint
     assert clicks()[FIRST] == 2
     monkeypatch.undo()
+    if restart:
+        click_worker = ClickWorker(redis_client, SessionLocal, wait_ms=None)
+    assert click_worker.process_batch() == 0
+    assert redis_client.xlen(STREAM) == 0  # cleaned up even without another click
+    assert clicks()[FIRST] == 2
     click(redis_client, SECOND)
     assert click_worker.process_batch() == 1
-    assert redis_client.xlen(STREAM) == 0  # the next batch removed them too
+    assert redis_client.xlen(STREAM) == 0
     assert clicks() == {FIRST: 2, SECOND: 1, THIRD: 0}
 
 

@@ -19,6 +19,9 @@ safety-critical code.
 > 📚 Every step is explained in [LEARNING.md](LEARNING.md): what was built, why,
 > and the concepts behind it, with exercises.
 
+[Watch the 26-second demo](docs/demo.mp4) to see a short link open the Grafana
+dashboard and the click worker update its count.
+
 ## Roadmap
 
 | Step | What | Status |
@@ -79,6 +82,11 @@ make loadtest            # 200 redirects a second for a minute, with k6: watch t
 
 Prometheus and Grafana listen on this machine only (127.0.0.1).
 
+For a deployment, set `BASE_URL` to the public URL and `CODE_SECRET` to a
+private value of at least 16 characters in the shell or in an untracked
+`.env` file beside `docker-compose.yml`. Compose passes both values to all
+three app instances. Keep the same secret across app replicas and restarts.
+
 Coming from v0.5.0 or older? Those ran PostgreSQL 16, and PostgreSQL 18
 can't read its data files: the `db` container stops at once, and
 `docker compose logs db` names the old data in `/var/lib/postgresql`. To keep
@@ -96,7 +104,8 @@ docker compose exec -T db psql -U app -d shortener -v ON_ERROR_STOP=1 < shortene
 docker compose up --build
 ```
 
-Without Docker (uses a local SQLite file, and no Redis unless you set `REDIS_URL`):
+Without Docker, use Linux or WSL for the locked development dependencies. The
+app uses a local SQLite file and runs without Redis unless you set `REDIS_URL`.
 
 ```bash
 python -m venv .venv && source .venv/bin/activate

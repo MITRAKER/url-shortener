@@ -172,9 +172,13 @@ class ClickWorker:
         on_step()
         reply = self._redis.xread({STREAM: after}, count=self.batch_size, block=self._wait_ms)
         entries = parse_entries(reply)
-        if not entries:
-            return None
         on_step()
+        if not entries:
+            if after != START:
+                # A failed trim or a Redis restart can leave counted entries.
+                # An idle stream must recover even if no new clicks arrive.
+                self._forget(after)
+            return None
         clicks = Counter(code for _, code in entries if code is not None)
         return Batch(after, entries[-1][0], dict(clicks), len(entries))
 
@@ -213,14 +217,14 @@ class ClickWorker:
             log.warning(
                 "skipped %d stream entries that are not clicks on a valid code", batch.skipped
             )
-        self._forget(batch)
+        self._forget(batch.last_id)
         return True
 
-    def _forget(self, batch: Batch) -> None:
-        """Remove the counted entries from the stream, so that it holds only
-        clicks still to count. If this fails, the next batch removes them."""
+    def _forget(self, through: str) -> None:
+        """Remove entries through the committed checkpoint. If this fails,
+        the next batch or idle read retries the cleanup."""
         try:
-            self._redis.xtrim(STREAM, minid=following(batch.last_id), approximate=False)
+            self._redis.xtrim(STREAM, minid=following(through), approximate=False)
         except redis.RedisError as exc:
             log.warning("could not remove counted clicks from the stream: %s", exc)
 
