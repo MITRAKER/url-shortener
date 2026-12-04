@@ -36,7 +36,7 @@ services:
       retries: 15
 
   redis:
-    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    image: redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
     # The cache, the rate limits, and the clicks waiting to be counted. A fixed
     # memory budget (NASA/JPL rule 3). When it is full, Redis evicts the least
     # frequently used keys that expire anyway (cache entries, rate limits),
