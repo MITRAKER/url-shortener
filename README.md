@@ -19,6 +19,9 @@ safety-critical code.
 > 📚 Every step is explained in [LEARNING.md](LEARNING.md): what was built, why,
 > and the concepts behind it, with exercises.
 
+[Watch the 26-second demo](docs/demo.mp4) to see a short link open the Grafana
+dashboard and the click worker update its count.
+
 ## Roadmap
 
 | Step | What | Status |
