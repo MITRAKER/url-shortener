@@ -22,6 +22,9 @@ safety-critical code.
 [Watch the 26-second demo](docs/demo.mp4) to see a short link open the Grafana
 dashboard and the click worker update its count.
 
+> **Why it's built this way:** [the story behind the build](#the-story-behind-the-build)
+> covers the thinking, the tools I chose and the ones I passed on, and what I learned.
+
 ## Roadmap
 
 | Step | What | Status |
@@ -250,6 +253,86 @@ scripts/    Power of Ten checker, smoke test, instance, click and metrics checks
 docs/       coding standard, runbook, benchmarks
 .github/    CI/CD workflows, Dependabot, issue and PR templates
 ```
+
+## The story behind the build
+
+### Why I built it
+
+A URL shortener is the classic system design interview question, and it is
+easy to answer on a whiteboard. I wanted to answer it with a running system
+instead: one that I could load-test, break, watch on a dashboard, and use to
+prove what each design step was actually worth in milliseconds.
+
+### How I thought about it
+
+I grew it one idea at a time, each a lesson in [LEARNING.md](LEARNING.md):
+the core API, the engineering standards, a cache and rate limiting, several
+instances behind a load balancer with distributed IDs, clicks counted off the
+request path, and finally metrics, alerts and load tests. Each step was
+measured against the one before it.
+
+One rule shaped the later steps: **on the request path, do only what the
+response needs.** The browser needs the target URL, not an updated click
+counter. Everything else can happen a moment later.
+
+### The tools I chose, and the ones I didn't
+
+| Need | I chose | I passed on | Why |
+|---|---|---|---|
+| Redirect status | `302 Found` | `301 Moved Permanently` | Browsers cache a 301, so later clicks never reach the server. A 302 keeps every click countable and lets a link expire. Bitly makes the same trade |
+| API | FastAPI with Pydantic validation, PostgreSQL | | Bad URLs and aliases are rejected with `422` at the edge, and reserved words like `api` can't hijack the service's own routes |
+| Cache and rate limits | Redis, with the token bucket in an atomic Lua script | Counting in each instance's memory | Three instances would give a client three buckets. A read-then-write in Python races; a Lua script runs atomically |
+| Many instances | Nginx in front of three identical app instances | One bigger instance | The instances share nothing but Redis and PostgreSQL, so any of them can answer any request |
+| Link codes | Snowflake IDs (time, instance number, counter) through a keyed permutation into 8 characters | A database sequence, UUIDs, random codes with retries, a ticket server | A sequence is guessable and needs the database for every insert; a UUID is long; random codes collide more as the table fills (the birthday paradox passes 50% at about 2.2 million links). Snowflake IDs are unique by construction, and the permutation makes them unguessable |
+| Instance numbers | A lease in PostgreSQL | A setting per instance | Two instances can never run with the same number by mistake |
+| Click counting | Redis Streams, read by a worker that stores its position in PostgreSQL next to the counts | A Redis list or RabbitMQ (a queue), Redis consumer groups | A log keeps entries and lets the reader remember its offset, which is exactly what counting each click once needs. Keeping that offset in the same PostgreSQL transaction as the counts is what makes it exactly-once, without a distributed transaction |
+| Seeing it | Prometheus, Grafana, alerts on symptoms with a runbook entry each, k6 load tests | Alerts on causes | Users feel slow or failing redirects, not high CPU |
+
+### Trade-offs I accepted
+
+- **Click counts are eventually consistent.** They lag a fraction of a second
+  behind, and while the worker is down the lag grows until it returns. For
+  analytics that's fine; for a bank balance it wouldn't be.
+- **Counted exactly once inside the stream, not around it.** A click can
+  still be counted twice when Nginx retries a redirect, or when a click
+  reached Redis but the reply didn't. A crash of the whole machine can lose
+  about a second of clicks. The README states the bounds instead of hiding
+  them.
+- **A 0.2-second linger before each batch.** A click is counted a moment
+  later, in exchange for far fewer database commits.
+
+### What I learned
+
+- **Measure, don't assume.** Moving clicks off the request path took
+  redirects from 583 to 905 per second with 16 clients, and the one-client
+  median from 4.44 ms to 2.55 ms.
+- **The dashboard showed me I was wrong.** Under load, PostgreSQL was
+  committing 805 transactions a second for 300 redirects: the worker was
+  committing for every click or two. A 0.2-second linger (the same idea as
+  Kafka's `linger.ms`) cut that to 28 commits a second and the worker's CPU
+  from 55% to 2.2%. Statement logging then explained why each batch cost
+  three commits: the connection pool's health check counts as a transaction.
+  Observability is for showing you what you didn't know.
+- **Decide how you want to fail before you do.** When Redis is down, a
+  redirect still works by reading the database, and the rate limiter fails
+  open on purpose. A typo in configuration stops the app at startup, not
+  every request.
+
+### Skills this project shows
+
+**Hard skills:** Python with FastAPI, SQLAlchemy and Alembic migrations,
+PostgreSQL, Redis (caching, Lua scripts, Streams), distributed ID generation,
+exactly-once processing, load balancing with Nginx, Prometheus, PromQL,
+Grafana and alerting, k6 load testing and benchmarking, Docker Compose,
+CI/CD with GitHub Actions, mypy `--strict`, a 95% coverage gate, and a custom
+NASA/JPL rule checker.
+
+**Soft skills:** turning a whiteboard answer into evidence, being precise
+about guarantees and their limits, letting data overrule my assumptions, and
+writing runbooks and lessons that someone else could pick up.
+
+I built this with Claude Code as a pair programmer. I set the direction, made
+the design calls, reviewed every change and held it to the checks above.
 
 ## License
 
