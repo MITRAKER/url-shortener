@@ -8,12 +8,12 @@
 # Testing
 pytest==9.2.0
 pytest-cov==7.1.0
-httpx2==2.16.2  # used by FastAPI's TestClient
-fakeredis[lua]==2.40.0  # in-memory Redis for tests, with Lua scripting
-types-PyYAML==6.0.12.20261113  # type hints for PyYAML (tests/test_monitoring.py)
+httpx2==2.18.1  # used by FastAPI's TestClient
+fakeredis[lua]==2.41.0  # in-memory Redis for tests, with Lua scripting
+types-PyYAML==6.0.12.20261206  # type hints for PyYAML (tests/test_monitoring.py)
 
 # Code quality (same versions locally, in pre-commit and in CI)
-ruff==0.17.6
+ruff==0.17.7
 mypy==2.4.1
 pre-commit==4.7.0
 # The file hygiene hooks in .pre-commit-config.yaml (trailing whitespace,
@@ -23,7 +23,7 @@ actionlint-py==1.7.12.25
 # actionlint checks the shell scripts in workflows only if it finds
 # shellcheck, so we pin it too: otherwise CI would check more than your laptop.
 shellcheck-py==0.11.0.1
-hadolint-py==2.15.1.3
+hadolint-py==2.16.1.0
 
 # Security
 pip-audit==2.10.1
